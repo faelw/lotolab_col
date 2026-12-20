@@ -431,31 +431,42 @@ def run():
                     problems.append(f'{game} {n}: página baixada mas não consegui ler (ver o artefato debug)')
             print(f'{game}: último publicado {latest}, na base {max(by_game[game]) if by_game[game] else "-"}')
 
-        # 2) Backfill para trás, com o que sobrou do orçamento
+        # 2) Backfill para trás, com o que sobrou do orçamento. Revezando uma
+        #    página de cada modalidade por vez, para nenhuma ficar sem histórico
+        #    enquanto outra usa todo o orçamento.
+        cursors, misses, got = {}, {}, {}
         for game in GAMES:
             st = estado.setdefault(game, {'completo': False, 'falhas': 0})
             if st.get('completo') or not by_game[game]:
                 continue
-            n = min(by_game[game]) - 1
-            misses = st.get('falhas', 0)
-            got = 0
-            while n >= 1 and misses < MISSES_TO_STOP:
-                if n in by_game[game]:
-                    n -= 1
-                    continue
-                d, _ = scrape(game, n)
-                if d:
-                    by_game[game][n] = d
-                    misses = 0
-                    got += 1
-                else:
-                    misses += 1
-                n -= 1
-            st['falhas'] = misses
-            if misses >= MISSES_TO_STOP or n < 1:
-                st['completo'] = True
-                st['inicio'] = min(by_game[game])
-            print(f'{game}: backfill +{got} (desde {min(by_game[game])}){" — completo" if st["completo"] else ""}')
+            cursors[game] = min(by_game[game]) - 1
+            misses[game] = st.get('falhas', 0)
+            got[game] = 0
+        try:
+            while cursors:
+                for game in list(cursors):
+                    n = cursors[game]
+                    while n >= 1 and n in by_game[game]:
+                        n -= 1
+                    if n < 1 or misses[game] >= MISSES_TO_STOP:
+                        del cursors[game]
+                        continue
+                    d, _ = scrape(game, n)
+                    if d:
+                        by_game[game][n] = d
+                        misses[game] = 0
+                        got[game] += 1
+                    else:
+                        misses[game] += 1
+                    cursors[game] = n - 1
+        finally:
+            for game in got:
+                st = estado[game]
+                st['falhas'] = misses[game]
+                if misses[game] >= MISSES_TO_STOP or (game in cursors and cursors[game] < 1) or (game not in cursors and min(by_game[game]) <= 1):
+                    st['completo'] = True
+                    st['inicio'] = min(by_game[game])
+                print(f'{game}: backfill +{got[game]} (desde {min(by_game[game])}){" — completo" if st["completo"] else ""}')
     except BudgetExceeded:
         print(f'Orçamento de {MAX_REQUESTS} requisições usado; o backfill continua na próxima execução.')
 
