@@ -31,7 +31,7 @@ jobs:
       - name: Gerar e validar os JSON
         run: python3 scripts/build_data.py
       - name: Testes do gerador
-        run: python3 scripts/test_build_data.py
+        run: python3 test_build_data.py
       - name: Publicar se mudou
         run: |
           if git diff --quiet -- data; then
