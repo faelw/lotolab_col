@@ -1,17 +1,18 @@
 name: Atualizar resultados
 
-# Sorteos (hora da Colômbia, UTC-5): Baloto/Revancha seg, qua e sáb ~23:00;
-# MiLoto seg, ter, qui e sex ~22:00. Roda todo dia às 23:40 e 01:40 (Colômbia)
-# para pegar os resultados publicados com atraso. Também dá para rodar à mão.
+# Busca Baloto, Revancha e MiLoto em baloto.com e publica em data/.
+# Sorteos (Colômbia, UTC-5): Baloto/Revancha seg, qua e sáb; MiLoto seg, ter, qui e sex.
+# Roda às 23:40 e 01:40 (hora da Colômbia) e a qualquer momento pelo botão Run workflow.
 on:
   schedule:
     - cron: '40 4 * * *'
     - cron: '40 6 * * *'
   workflow_dispatch:
-  push:
-    paths:
-      - 'data/manual/**'
-      - 'scripts/**'
+    inputs:
+      max_requests:
+        description: 'Páginas por execução (use 1500 para baixar o histórico mais rápido)'
+        required: false
+        default: '400'
 
 permissions:
   contents: write
@@ -23,18 +24,35 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Gerar e validar os JSON
-        run: python3 scripts/build_data.py
-      - name: Testes do gerador
-        run: python3 test_build_data.py
+
+      - name: Testar o parser
+        run: python3 test_scraper.py
+
+      - name: Buscar resultados
+        env:
+          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '400' }}
+        run: python3 scraper.py
+
+      - name: Guardar páginas que não deu para ler
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-html
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Publicar se mudou
+        if: always()
         run: |
-          if git diff --quiet -- data; then
+          if [ -z "$(git status --porcelain -- data)" ]; then
             echo "Sem resultados novos."
             exit 0
           fi
