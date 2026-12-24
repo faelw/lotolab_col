@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 from datetime import date, timedelta
 
 import coletor_loterias as C
@@ -227,6 +228,11 @@ def run(only=None, with_chances=False, fetch=None, today=None):
         log(f'Limite de {fetch.budget} páginas; continua na próxima execução.')
     except KeyboardInterrupt:
         log('\nInterrompido — salvando. Rode de novo para continuar.')
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+        problems.append(f'nacionalloteria.com recusou o acesso (HTTP {e.code}). '
+                        'O site bloqueia servidores como o do GitHub Actions: rode este script no seu PC.')
     save()
     log(f'\nResumo — {reads[0]} sorteos novos, {fetch.used} páginas, {(time.time() - t0) / 60:.0f} min.')
     for g in games:
