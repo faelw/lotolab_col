@@ -121,7 +121,10 @@ def run(only=None, with_chances=False, fetch=None, today=None):
 
     def save():
         for g in dirty:
-            rows = [have[g][k] for k in sorted(have[g])]
+            rows, notes = C.clean_rows(g, [have[g][k] for k in sorted(have[g])])
+            for n in notes[:5]:
+                log(f'  [aviso] {n}')
+            have[g] = {date.fromisoformat(r['drawDate']): r for r in rows}
             path, _ = C.game_path(g)
             S.write_if_changed(path, {g: rows})
         dirty.clear()
@@ -151,11 +154,18 @@ def run(only=None, with_chances=False, fetch=None, today=None):
                 log(f'  [aviso] {problems[-1]}')
                 continue
             # Ponto de partida: o mais antigo que já temos, conferido neste site.
-            d0 = min(have[gid])
-            p, page = get(gid, d0)
+            # Ponto de partida: o mais antigo que já temos e que este site confirme
+            # (o mais antigo pode ser de um feriado que aqui aparece em outra data).
+            d0 = p = None
+            page = None
+            for cand in sorted(have[gid])[:6]:
+                p, page = get(gid, cand)
+                if p:
+                    d0 = cand
+                    break
             if not p:
-                S.save_debug(f'nacional_{gid.lower()}_{d0}.html', page or '')
-                problems.append(f'{gid}: não consegui ler a página de {d0} em nacionalloteria.com (ver debug/)')
+                S.save_debug(f'nacional_{gid.lower()}_{min(have[gid])}.html', page or '')
+                problems.append(f'{gid}: não consegui ler as páginas dos sorteos mais antigos em nacionalloteria.com (ver debug/)')
                 log(f'  [aviso] {problems[-1]}')
                 continue
             if not same(have[gid][d0], p, kind):

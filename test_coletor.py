@@ -221,5 +221,41 @@ ok(C.parse_draw('<p>El resultado de Paisita Noche del 18 de diciembre de 2026 fu
 ok(C.canonical('<link rel="canonical" href="https://resultadodelaloteria.com/colombia/loteria-de-bogota">')
    == C.SITE + 'loteria-de-bogota', 'lê o canonical (detecta página de reserva)')
 
+h = S.extract('<p>2 6 8 7</p><p>Último resultado 19 de diciembre de 2026 Sorteo 6522</p>')[0]
+ok(C.parse_headline(h) == (date(2026, 12, 19), 6522), 'destaque do chance (data + sorteo)')
+h = S.extract('<p>El sorteo más reciente es el 4834, del lunes 21 de diciembre de 2026</p>')[0]
+ok(C.parse_headline(h) == (date(2026, 12, 21), 4834), 'destaque da lotería (sorteo antes da data)')
+rows = [
+    {'drawNumber': 4177, 'drawDate': '2026-07-06', 'number': '2318', 'series': '031'},
+    {'drawNumber': 4178, 'drawDate': '2026-07-13', 'number': '9575', 'series': '273'},
+    {'drawNumber': 4178, 'drawDate': '2026-07-14', 'number': '9575', 'series': '273'},
+    {'drawNumber': 10, 'drawDate': '2026-07-18', 'number': '1446', 'series': '135'},
+    {'drawNumber': 4179, 'drawDate': '2026-07-21', 'number': '3805', 'series': '025'},
+]
+clean, notes = C.clean_rows('TOLIMA', rows)
+ok([r['drawDate'] for r in clean] == ['2026-07-06', '2026-07-13', '2026-07-18', '2026-07-21'], 'duplicado sai (fica a segunda-feira)')
+ok('drawNumber' not in clean[2] and clean[2]['number'] == '1446', 'sorteo fora de sequência fica sem o número')
+ok(C.check_order('TOLIMA', clean, []), 'depois de limpar, ordem ok')
+
+# destaque sem link na tabela: o coletor monta o endereço e lê
+class HeadlineSite(FakeSite):
+    def page(self, url):
+        p = super().page(url)
+        if url == C.SITE + 'loteria-de-bogota' and p:
+            last = self.bog[-1]
+            p = p.replace(f'<a href="{self.url_bog(last)}">ver</a>', '')
+            p = p.replace('<h1>Resultado sorteo', f'<p>El sorteo más reciente es el {last[0]}, del jueves {txt(last[1])}</p><h1>x')
+        return p
+
+def t_head(tmp):
+    hs = HeadlineSite()
+    C.run({'BOGOTA'}, FakeFetch(hs, 40), TODAY)          # 1ª vez: só a tabela
+    hs.bog.append((hs.bog[-1][0] + 1, hs.bog[-1][1] + timedelta(days=7), '4321', '123'))
+    C.run({'BOGOTA'}, FakeFetch(hs, 40), TODAY + timedelta(days=7))
+    b = load('loterias/BOGOTA.json')['BOGOTA']
+    ok(b[-1]['number'] == '4321' and b[-1]['drawNumber'] == hs.bog[-1][0], 'sorteo novo só no destaque entra')
+
+with_tmp(t_head)
+
 print('\nTudo certo.' if not fails else f'\n{fails} falha(s).')
 sys.exit(1 if fails else 0)
