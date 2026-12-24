@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '40 4 * * *'
     - cron: '40 6 * * *'
+  # Enviar um .csv para a pasta importar/ já dispara a importação do histórico antigo.
+  push:
+    paths:
+      - 'importar/*.csv'
   workflow_dispatch:
     inputs:
       max_requests:
@@ -32,8 +36,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Testar o parser
-        run: python3 test_scraper.py
+      - name: Testar o parser e o importador
+        run: |
+          python3 test_scraper.py
+          python3 test_importar.py
+
+      - name: Importar histórico antigo (se houver .csv em importar/)
+        run: python3 importar.py --pasta importar --aplicar
 
       - name: Buscar resultados
         env:
@@ -52,12 +61,13 @@ jobs:
       - name: Publicar se mudou
         if: always()
         run: |
-          if [ -z "$(git status --porcelain -- data)" ]; then
+          if [ -z "$(git status --porcelain -- data importar)" ]; then
             echo "Sem resultados novos."
             exit 0
           fi
           git config user.name "lotolab-bot"
           git config user.email "lotolab-bot@users.noreply.github.com"
-          git add data
+          git add -A data importar
           git commit -m "Resultados atualizados $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase --autostash || true
           git push

@@ -1,0 +1,83 @@
+name: Atualizar loterias e chances
+
+# Loterias tradicionais (14) e chances diários de resultadodelaloteria.com → um JSON por jogo.
+# Chances saem de manhã, à tarde e à noite; loterias por volta das 22:30–23:00 (Colômbia, UTC-5).
+on:
+  schedule:
+    - cron: '40 19 * * *'   # 14:40 Colômbia — chances da manhã/dia
+    - cron: '40 23 * * *'   # 18:40 — chances da tarde
+    - cron: '10 5 * * *'    # 00:10 — loterias e chances da noite
+    - cron: '10 7 * * *'    # 02:10 — repescagem
+  workflow_dispatch:
+    inputs:
+      max_requests:
+        description: 'Páginas por execução (use 3000 para descer o histórico mais rápido)'
+        required: false
+        default: '1200'
+      so:
+        description: 'Só estes jogos (ex.: BOGOTA,DORADO_NOCHE) — vazio = todos'
+        required: false
+        default: ''
+      historico:
+        description: 'Também descer o histórico antigo (nacionalloteria.com)? sim/nao'
+        required: false
+        default: 'nao'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data          # mesmo grupo do Baloto: nunca dois commits ao mesmo tempo
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Testar o coletor
+        run: |
+          python3 test_coletor.py
+          python3 test_historico.py
+
+      - name: Coletar
+        env:
+          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '1200' }}
+          SO: ${{ github.event.inputs.so }}
+        run: |
+          if [ -n "$SO" ]; then python3 coletor_loterias.py --so "$SO"; else python3 coletor_loterias.py; fi
+
+      - name: Histórico antigo (opcional)
+        if: github.event.inputs.historico == 'sim'
+        env:
+          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '1200' }}
+        run: python3 historico_loterias.py --chances || true
+
+      - name: Guardar páginas que não deu para ler
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-loterias
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publicar se mudou
+        if: always()
+        run: |
+          if [ -z "$(git status --porcelain -- data)" ]; then
+            echo "Sem resultados novos."
+            exit 0
+          fi
+          git config user.name "lotolab-bot"
+          git config user.email "lotolab-bot@users.noreply.github.com"
+          git add -A data
+          git commit -m "Loterias/chances $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase --autostash || true
+          git push
