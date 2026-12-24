@@ -48,6 +48,9 @@ DELAY = float(os.environ.get('REQUEST_DELAY', '1.5'))
 MAX_REQUESTS = int(os.environ.get('MAX_REQUESTS', '400'))
 MISSES_TO_STOP = 8   # páginas seguidas sem sorteo válido = chegou ao início do formato atual
 RECENT = 10
+# Primeiro sorteo do formato atual de cada jogo. Antes disso a matriz era outra
+# (Baloto 6/45 até abril/2017) e os números não servem para conferir jogos.
+FORMAT_START = {'BALOTO': 1671, 'REVANCHA': 1671, 'MILOTO': 1}
 
 COLOMBIA = timezone(timedelta(hours=-5))
 
@@ -244,6 +247,103 @@ def find_jackpot(text):
     return None
 
 
+# --------------------------------------------------------------------------
+# Rateio (premios por categoría) e próximo sorteo
+# --------------------------------------------------------------------------
+_AMOUNT = r'\$\s*\d{1,3}(?:\.\d{3})*'
+_COUNT = r'(?<![\d.$])\d{1,3}(?:\.\d{3})*(?![\d])'
+_LABEL = r'(?<![\d$.])([0-5])(?:\s*aciertos?)?(\s*\+\s*SB)?(?=\s)'
+
+
+def _pesos(s):
+    """'$55.948.250' → 55948250 (valor exato, sem a regra de 'millones')."""
+    raw = re.sub(r'[^\d]', '', s)
+    return int(raw) if raw else None
+
+
+def parse_prizes(text, game):
+    """Tabela de premios: [{label, winners, amount (por ganador), total}] ou [].
+
+    A ordem das colunas pode variar (Baloto: ACIERTOS, PREMIO TOTAL, GANADORES, PREMIO POR
+    GANADOR). Em cada linha há dois valores em $ e um número de ganadores; o total é o que
+    bate com ganadores × premio por ganador.
+    """
+    t = re.sub(r'\s+', ' ', text)
+    start = re.search(r'\bACIERTOS\b', t, re.I)
+    if not start:
+        return []
+    zone = t[start.end():start.end() + 3000]
+    row = re.compile(_LABEL + r'\s+((?:(?:' + _AMOUNT + r')|(?:' + _COUNT + r'))(?:\s+(?:(?:' + _AMOUNT +
+                     r')|(?:' + _COUNT + r'))){2})')
+    out, seen = [], set()
+    has_bonus = GAMES[game][1]
+    for m in row.finditer(zone):
+        label = m.group(1) + (' + SB' if m.group(2) else '')
+        if label in seen:
+            break
+        cells = re.findall(_AMOUNT + '|' + _COUNT, m.group(3))
+        money = [_pesos(c) for c in cells if c.startswith('$')]
+        counts = [_pesos(c) for c in cells if not c.startswith('$')]
+        if len(money) != 2 or len(counts) != 1:
+            continue
+        w = counts[0]
+        a, b = money
+        if w and a == b * w:
+            total, each = a, b
+        elif w and b == a * w:
+            total, each = b, a
+        elif not w and a == b == 0:
+            total, each = 0, 0
+        elif w and abs(a - b * w) <= w and abs(b - a * w) > w:   # arredondamento
+            total, each = a, b
+        elif w and abs(b - a * w) <= w:
+            total, each = b, a
+        else:
+            continue
+        if not has_bonus and '+ SB' in label:
+            continue
+        seen.add(label)
+        out.append({'label': label, 'winners': w, 'amount': each, 'total': total})
+        if len(out) >= 10:
+            break
+    return out if len(out) >= 3 else []
+
+
+def parse_next(text, game, today=None):
+    """Próximo sorteo citado na página: {'date': 'AAAA-MM-DD'?, 'estimate': pesos?}."""
+    today = today or today_co()
+    t = re.sub(r'\s+', ' ', text)
+    out = {}
+    m = re.search(r'PR[ÓO]XIMO\s+SORTEO\s*:?\s*(?:(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\s*,?\s*)?'
+                  r'(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+(?:de|del)\s+(\d{4}))?', t, re.I)
+    if m and m.group(2).lower() in MONTHS:
+        mon, day = MONTHS[m.group(2).lower()], int(m.group(1))
+        year = int(m.group(3)) if m.group(3) else today.year
+        try:
+            d = date(year, mon, day)
+            if not m.group(3) and d < today - timedelta(days=7):
+                d = date(year + 1, mon, day)
+            out['date'] = d.isoformat()
+        except ValueError:
+            pass
+    if game == 'MILOTO':
+        m = re.search(r'acumulado\s+nuevo\D{0,30}(\$\s*[\d\.]+\s*(?:mil\s+millones|millones)?)', t, re.I)
+        if m:
+            out['estimate'] = _money(m.group(1))
+    return out
+
+
+def next_draw_date(game, last_iso):
+    """Próximo dia de sorteo depois do último (pelo calendário; feriados podem mudar)."""
+    d = date.fromisoformat(last_iso)
+    days = GAMES[game][3]
+    for _ in range(8):
+        d += timedelta(days=1)
+        if d.weekday() in days:
+            return d.isoformat()
+    return None
+
+
 def contest_mentioned(text, n):
     """A página fala deste sorteo? (evita aceitar um redirecionamento para o último)."""
     with_dot = f'{n:,}'.replace(',', '.')
@@ -268,6 +368,9 @@ def parse_draw_page(page_html, game, n, today=None):
     jp = find_jackpot(text)
     if jp:
         out['prizeValue'] = jp
+    prizes = parse_prizes(text, game)
+    if prizes:
+        out['prizes'] = prizes
     return out
 
 
@@ -379,6 +482,19 @@ def valid(game, d, today=None):
     return True
 
 
+def missing_ranges(numbers, lo, hi):
+    """Faixas que faltam em [lo, hi], ex.: ['1671-2080', '2300']."""
+    have, res, start = set(numbers), [], None
+    for n in range(lo, hi + 2):
+        miss = n <= hi and n not in have
+        if miss and start is None:
+            start = n
+        elif not miss and start is not None:
+            res.append(str(start) if start == n - 1 else f'{start}-{n - 1}')
+            start = None
+    return res
+
+
 # --------------------------------------------------------------------------
 # Execução
 # --------------------------------------------------------------------------
@@ -391,6 +507,8 @@ def run():
     unread_new = []  # sorteos NOVOS que não consegui ler → o job falha para avisar
     jackpots = {}
     latest_page_cache = {}
+    next_info = {g: {} for g in GAMES}   # próximo sorteo (data / acumulado) lido nas páginas
+    next_from = {g: 0 for g in GAMES}
 
     def scrape(game, n):
         url = GAMES[game][2].format(n=n)
@@ -401,6 +519,11 @@ def run():
         if d is None or not valid(game, d):
             save_debug(f'{game.lower()}_{n}.html', page)
             return None, 'nao_lido'
+        if n >= next_from[game]:
+            nx = parse_next(extract(page)[0], game)
+            if nx:
+                next_info[game] = nx
+                next_from[game] = n
         return d, 'ok'
 
     try:
@@ -431,6 +554,27 @@ def run():
                     problems.append(f'{game} {n}: página baixada mas não consegui ler (ver o artefato debug)')
             print(f'{game}: último publicado {latest}, na base {max(by_game[game]) if by_game[game] else "-"}')
 
+        for game in GAMES:
+            page = latest_page_cache.get(LATEST_PAGES[game])
+            if page and not next_info[game]:
+                next_info[game] = parse_next(extract(page)[0], game)
+
+        # 1b) Rateio dos últimos sorteos que ainda não têm (uma vez só por sorteo)
+        for game in GAMES:
+            misses_p = 0
+            for n in sorted(by_game[game])[-RECENT:]:
+                old = by_game[game][n]
+                if old.get('prizes') or misses_p >= 2:
+                    continue
+                d, status = scrape(game, n)
+                if d and d.get('prizes') and d['balls'] == old['balls']:
+                    old['prizes'] = d['prizes']
+                elif d or status == 'nao_lido':
+                    misses_p += 1
+                    if misses_p == 2:
+                        url = GAMES[game][2].format(n=n)
+                        problems.append(f'{game}: não achei a tabela de premios (rateio) em {url}')
+
         # 2) Backfill para trás, com o que sobrou do orçamento. Revezando uma
         #    página de cada modalidade por vez, para nenhuma ficar sem histórico
         #    enquanto outra usa todo o orçamento.
@@ -439,7 +583,9 @@ def run():
             st = estado.setdefault(game, {'completo': False, 'falhas': 0})
             if st.get('completo') or not by_game[game]:
                 continue
-            cursors[game] = min(by_game[game]) - 1
+            # Começa do topo e desce pulando o que já existe: assim também
+            # preenche buracos no meio, não só abaixo do mais antigo.
+            cursors[game] = max(by_game[game]) - 1
             misses[game] = st.get('falhas', 0)
             got[game] = 0
         try:
@@ -448,7 +594,7 @@ def run():
                     n = cursors[game]
                     while n >= 1 and n in by_game[game]:
                         n -= 1
-                    if n < 1 or misses[game] >= MISSES_TO_STOP:
+                    if n < FORMAT_START[game] or misses[game] >= MISSES_TO_STOP:
                         del cursors[game]
                         continue
                     d, _ = scrape(game, n)
@@ -463,7 +609,7 @@ def run():
             for game in got:
                 st = estado[game]
                 st['falhas'] = misses[game]
-                if misses[game] >= MISSES_TO_STOP or (game in cursors and cursors[game] < 1) or (game not in cursors and min(by_game[game]) <= 1):
+                if misses[game] >= MISSES_TO_STOP or min(by_game[game]) <= FORMAT_START[game]:
                     st['completo'] = True
                     st['inicio'] = min(by_game[game])
                 print(f'{game}: backfill +{got[game]} (desde {min(by_game[game])}){" — completo" if st["completo"] else ""}')
@@ -477,10 +623,41 @@ def run():
         for a, b in zip(dated, dated[1:]):
             if b['drawDate'] < a['drawDate']:
                 problems.append(f'{g}: sorteo {b["drawNumber"]} com data anterior ao {a["drawNumber"]}')
+    # Cobertura: o app pode dizer "conferido em todo o histórico" só quando não falta nada.
+    for g in GAMES:
+        st = estado.setdefault(g, {})
+        nums = [d['drawNumber'] for d in result[g]]
+        st['formatoDesde'] = FORMAT_START[g]
+        st['sorteos'] = len(nums)
+        st['lacunas'] = missing_ranges(nums, FORMAT_START[g], max(nums)) if nums else []
+        st['historicoCompleto'] = bool(nums) and not st['lacunas']
+        if st['lacunas']:
+            print(f'{g}: faltando {", ".join(st["lacunas"])}')
     changed = write_if_changed(HIST, result)
     resumo = {'fonte': 'baloto.com'}
+    proximo = {}
     for g in GAMES:
-        resumo[g] = list(reversed(result[g][-RECENT:]))
+        resumo[g] = [dict(d) for d in reversed(result[g][-RECENT:])]
+        if not resumo[g]:
+            continue
+        last = resumo[g][0]
+        nx = {'sorteo': last['drawNumber'] + 1}
+        nd = next_info[g].get('date')
+        if not nd or (last.get('drawDate') and nd <= last['drawDate']):
+            nd = next_draw_date(g, last['drawDate']) if last.get('drawDate') else None
+        if nd:
+            nx['fecha'] = nd
+        est = jackpots.get(g) if g in ('BALOTO', 'REVANCHA') else next_info[g].get('estimate')
+        if est:
+            nx['acumulado'] = est
+        proximo[g] = nx
+        # Campos que o app já lê no sorteo mais recente (card "Próximo sorteo")
+        last['nextContest'] = nx['sorteo']
+        if nd:
+            last['nextDate'] = nd
+        if est:
+            last['nextEstimate'] = est
+    resumo['proximo'] = proximo
     if jackpots:
         resumo['proximoAcumulado'] = jackpots
     old = load_json(RESUMO, {})

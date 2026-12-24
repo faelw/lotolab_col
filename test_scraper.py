@@ -99,7 +99,12 @@ def check_full_run():
             if n < 2745:
                 return f'<h1>Sorteo {n}</h1><p>{fecha}</p><p>04 09 18 27 33 44</p>'
             sb = 5 if game == 'BALOTO' else 9
-            return f'<h1>Sorteo #{n}</h1><p>{fecha}</p><p>{n % 30 + 1} {n % 30 + 2} 40 41 42 {sb}</p>'
+            table = ('<table><tr><th>ACIERTOS</th><th>PREMIO TOTAL</th><th>GANADORES</th><th>PREMIO POR GANADOR</th></tr>'
+                     '<tr><td>5 + SB</td><td>$0</td><td>0</td><td>$0</td></tr>'
+                     '<tr><td>5</td><td>$100.000</td><td>2</td><td>$50.000</td></tr>'
+                     '<tr><td>4 + SB</td><td>$30.000</td><td>3</td><td>$10.000</td></tr></table>'
+                     '<p>PRÓXIMO SORTEO: Lunes 21 de Diciembre</p>') if game == 'BALOTO' and n == 2750 else ''
+            return f'<h1>Sorteo #{n}</h1><p>{fecha}</p><p>{n % 30 + 1} {n % 30 + 2} 40 41 42 {sb}</p>{table}'
 
         def fake_get(self, url):
             self.used += 1
@@ -128,6 +133,11 @@ def check_full_run():
         resumo = json.load(open(scraper.RESUMO))
         assert resumo['BALOTO'][0]['drawNumber'] == 2750 and len(resumo['BALOTO']) == 6
         assert resumo['proximoAcumulado']['BALOTO'] == 26_800_000_000
+        nx = resumo['BALOTO'][0]
+        assert nx['prizes'][1] == {'label': '5', 'winners': 2, 'amount': 50000, 'total': 100000}, nx.get('prizes')
+        assert nx['nextDate'] == '2026-12-21'
+        assert nx['nextContest'] == 2751 and nx['nextEstimate'] == 26_800_000_000 and nx['nextDate'] > nx['drawDate'], nx
+        assert resumo['proximo']['MILOTO']['sorteo'] == 662 and 'fecha' in resumo['proximo']['MILOTO']
         # Segunda execução: nada novo, nada muda.
         before = open(scraper.HIST).read()
         assert scraper.run() == 0
@@ -136,7 +146,41 @@ def check_full_run():
         shutil.rmtree(tmp)
 
 
+def check_prizes():
+    baloto = """<table><tr><th>ACIERTOS</th><th>PREMIO TOTAL</th><th>GANADORES</th><th>PREMIO POR GANADOR</th></tr>
+    <tr><td>5 + SB</td><td>$0</td><td>0</td><td>$0</td></tr>
+    <tr><td>5</td><td>$55.948.250</td><td>1</td><td>$55.948.250</td></tr>
+    <tr><td>4 + SB</td><td>$11.213.000</td><td>5</td><td>$2.242.600</td></tr>
+    <tr><td>4</td><td>$12.261.200</td><td>151</td><td>$81.200</td></tr>
+    <tr><td>3 + SB</td><td>$10.626.950</td><td>257</td><td>$41.350</td></tr>
+    <tr><td>3</td><td>$34.733.550</td><td>4.369</td><td>$7.950</td></tr>
+    <tr><td>2 + SB</td><td>$27.764.900</td><td>2.749</td><td>$10.100</td></tr>
+    <tr><td>0 + SB</td><td>$143.868.000</td><td>23.978</td><td>$6.000</td></tr></table>
+    <p>PRÓXIMO SORTEO: Lunes 21 de Diciembre</p>"""
+    text, _ = scraper.extract(baloto)
+    p = scraper.parse_prizes(text, 'BALOTO')
+    assert [x['label'] for x in p] == ['5 + SB', '5', '4 + SB', '4', '3 + SB', '3', '2 + SB', '0 + SB'], p
+    assert p[3] == {'label': '4', 'winners': 151, 'amount': 81200, 'total': 12261200}, p[3]
+    assert p[7]['winners'] == 23978 and p[7]['amount'] == 6000
+    from datetime import date as _d
+    assert scraper.parse_next(text, 'BALOTO', today=_d(2026, 12, 20)) == {'date': '2026-12-21'}
+    # Outra ordem de colunas e rótulo "aciertos" (MiLoto)
+    miloto = """<div>Aciertos Ganadores Premio por ganador Premio total</div>
+    <div>5 aciertos 0 $0 $0</div><div>4 aciertos 26 $1.087.650 $28.278.900</div>
+    <div>3 aciertos 899 $55.450 $49.849.550</div><div>2 aciertos 11.116 $4.000 $44.464.000</div>
+    <div>Acumulado nuevo $400 millones</div>"""
+    text, _ = scraper.extract(miloto)
+    p = scraper.parse_prizes(text, 'MILOTO')
+    assert [(x['label'], x['winners'], x['amount']) for x in p] == [
+        ('5', 0, 0), ('4', 26, 1087650), ('3', 899, 55450), ('2', 11116, 4000)], p
+    assert scraper.parse_next(text, 'MILOTO')['estimate'] == 400_000_000
+    assert scraper.next_draw_date('MILOTO', '2026-12-18') == '2026-12-21'   # sex → seg
+    assert scraper.next_draw_date('BALOTO', '2026-12-19') == '2026-12-21'   # sáb → seg
+    assert scraper.parse_prizes('sem tabela aqui', 'BALOTO') == []
+
+
 if __name__ == '__main__':
+    check_prizes()
     check_parsers()
     check_full_run()
     print('ok')
