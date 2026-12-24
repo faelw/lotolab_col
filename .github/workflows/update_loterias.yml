@@ -19,7 +19,7 @@ on:
         required: false
         default: ''
       historico:
-        description: 'Também descer o histórico antigo (nacionalloteria.com)? sim/nao'
+        description: 'Também descer o histórico antigo? (nacionalloteria.com costuma bloquear o GitHub: o histórico roda melhor no seu PC) sim/nao'
         required: false
         default: 'nao'
 
