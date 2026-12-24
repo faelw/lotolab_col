@@ -147,5 +147,18 @@ def t4(tmp):
 
 with_tmp(t4)
 
+def t5(tmp):
+    seed_recent(site)
+    # o mais antigo do coletor caiu num feriado que este site mostra em outra data
+    path, _ = C.game_path('BOGOTA')
+    rows = S.load_json(path, {})['BOGOTA']
+    rows[0]['drawDate'] = (date.fromisoformat(rows[0]['drawDate']) + timedelta(days=2)).isoformat()
+    S.write_if_changed(path, {'BOGOTA': rows})
+    code = H.run({'BOGOTA'}, fetch=Fetch(site), today=TODAY)
+    ok(min(C.load_game('BOGOTA')) == date(2017, 1, 5), 'parte do 2º mais antigo quando o 1º não confere')
+
+
+with_tmp(t5)
+
 print('\nTudo certo.' if not fails else f'\n{fails} falha(s).')
 sys.exit(1 if fails else 0)

@@ -280,6 +280,24 @@ def parse_draw(page_html, kind):
     return out, links
 
 
+def parse_headline(text):
+    """(data, número do sorteo|None) do destaque "Último resultado …" / "El sorteo más reciente…"."""
+    t = _flat(text)
+    m = re.search(r'm[áa]s reciente\s+es\s+el\s+(\d{1,6})\D{0,40}?' + TEXT_DATE, t, re.I)
+    if m:
+        d = _d(m.group(2), m.group(3), m.group(4))
+        return (d, int(m.group(1))) if d else None
+    m = re.search(r'(?:[ÚU]ltimo resultado|m[áa]s reciente)\D{0,60}?' + TEXT_DATE + r'(?:\D{0,20}?Sorteo\s*(\d{1,6}))?', t, re.I)
+    if not m:
+        m = re.search(r'Sorteo\s*(\d{1,6})\D{0,40}?' + TEXT_DATE, t, re.I)
+        if not m:
+            return None
+        d = _d(m.group(2), m.group(3), m.group(4))
+        return (d, int(m.group(1))) if d else None
+    d = _d(m.group(1), m.group(2), m.group(3))
+    return (d, int(m.group(4)) if m.group(4) else None) if d else None
+
+
 def valid(kind, d, today):
     if not re.fullmatch(r'\d{4}', d.get('number') or ''):
         return False
@@ -334,6 +352,72 @@ def record(kind, d, parsed, sorteo):
     if kind == 'loteria':
         r = {k: r[k] for k in ('drawNumber', 'drawDate', 'number', 'series') if r.get(k) is not None}
     return r
+
+
+def clean_rows(gid, rows):
+    """Arruma o que vem torto das fontes antigas, sem perder resultados:
+
+    • o mesmo sorteo (número + resultado) em duas datas vizinhas (página do dia
+      anterior mostrando o sorteo do feriado): fica só uma, de preferência no
+      dia da semana da lotería;
+    • número de sorteo fora da sequência (sorteos extraordinários, "sorteo 10"):
+      o resultado fica, só o número sai.
+
+    Devolve (linhas, avisos).
+    """
+    notes = []
+    kind = GAMES[gid][0]
+    weekday = GAMES[gid][3] if kind == 'loteria' else None
+    # 1) duplicados
+    by_key = {}
+    for r in rows:
+        if r.get('drawNumber') is None:
+            continue
+        by_key.setdefault((r['drawNumber'], r['number'], r.get('series')), []).append(r)
+    drop = set()
+    for group in by_key.values():
+        if len(group) < 2:
+            continue
+        keep = next((r for r in group if date.fromisoformat(r['drawDate']).isoweekday() == weekday), group[-1])
+        for r in group:
+            if r is not keep:
+                drop.add(id(r))
+                notes.append(f'{gid}: sorteo {r["drawNumber"]} repetido em {r["drawDate"]} — ficou {keep["drawDate"]}')
+    rows = [r for r in rows if id(r) not in drop]
+    # 2) números fora da sequência
+    idx = [i for i, r in enumerate(rows) if r.get('drawNumber') is not None]
+    bad = set()
+    for k, i in enumerate(idx):
+        n = rows[i]['drawNumber']
+        p = rows[idx[k - 1]]['drawNumber'] if k > 0 else None
+        q = rows[idx[k + 1]]['drawNumber'] if k + 1 < len(idx) else None
+        if p is not None and q is not None:
+            ok = p < n < q if p < q else True
+        elif p is not None:
+            ok = n > p
+        elif q is not None:
+            ok = n < q
+        else:
+            ok = True
+        if not ok:
+            bad.add(i)
+    for i in sorted(bad):
+        r = dict(rows[i])
+        notes.append(f'{gid}: sorteo {r.pop("drawNumber")} ({r["drawDate"]}) fora de sequência — guardado sem o número')
+        rows[i] = r
+    # 3) o que ainda sobrar fora de ordem perde o número (nunca bloqueia a gravação)
+    last = None
+    for i, r in enumerate(rows):
+        n = r.get('drawNumber')
+        if n is None:
+            continue
+        if last is not None and n <= last:
+            r = dict(r)
+            r.pop('drawNumber')
+            rows[i] = r
+            continue
+        last = n
+    return rows, notes
 
 
 def check_order(gid, rows, problems):
@@ -418,9 +502,10 @@ def run(only=None, fetch=None, today=None):
         for gid in games:
             if gid in broken or not have[gid]:
                 continue          # jogos com parser suspeito ficam como estavam
-            rows = [have[gid][k] for k in sorted(have[gid])]
-            if not check_order(gid, rows, problems):
-                continue
+            rows, notes = clean_rows(gid, [have[gid][k] for k in sorted(have[gid])])
+            for n in notes[:5]:
+                warn(n)
+            have[gid] = {date.fromisoformat(r['drawDate']): r for r in rows}
             path, _ = game_path(gid)
             S.write_if_changed(path, {gid: rows})
         for gid in games:
@@ -503,6 +588,22 @@ def run(only=None, fetch=None, today=None):
                 broken.add(gid)
                 continue
             # Confere o parser pelo sorteo mais recente da lista que já temos ou, se for novo, lendo-o.
+            # O sorteo mais recente aparece em destaque, fora da tabela e às vezes sem link:
+            # monta o endereço dele pela data (e número, nas loterías) e confere depois.
+            head = parse_headline(text)
+            if head is None and found:
+                # sem frase reconhecível: a data mais nova citada na página (até hoje)
+                dates = [_d(*m.groups()) for m in re.finditer(TEXT_DATE, _flat(text), re.I)]
+                newest = max([x for x in dates if x and x <= today] or [None], key=lambda x: x or date.min)
+                if newest and newest > max(found):
+                    head = (newest, None)
+            if head and head[0] not in found and head[0] not in have[gid]:
+                hd, hn = head
+                if kind == 'loteria' and hn is None:
+                    nums = [v[1] for v in found.values() if v[1]] + [r.get('drawNumber') for r in have[gid].values() if r.get('drawNumber')]
+                    hn = (max(nums) + 1) if nums else None
+                if kind == 'chance' or hn is not None:
+                    found[hd] = (draw_urls(gid, hd, hn)[0], hn if kind == 'loteria' else None)
             pending = sorted((d for d in found if d not in have[gid]), reverse=True)
             for d in sorted(found, reverse=True):
                 if d in have[gid] and d in hub:
@@ -522,7 +623,12 @@ def run(only=None, fetch=None, today=None):
                     deferred.append(d)
             if trusted[gid] and gid not in broken:
                 for d in deferred:
-                    read(gid, d, *found[d])
+                    url, sorteo = found[d]
+                    if read(gid, d, url, sorteo) == 'nao_existe':
+                        # dia sem zero à esquerda, se o primeiro endereço não abriu
+                        for alt in draw_urls(gid, d, sorteo)[1:]:
+                            if read(gid, d, alt, sorteo) != 'nao_existe':
+                                break
             if not have[gid] and not trusted[gid]:
                 warn(f'{gid}: não consegui ler nenhum sorteo (páginas em debug/) — nada gravado')
                 broken.add(gid)
