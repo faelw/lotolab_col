@@ -50,7 +50,14 @@ jobs:
 
       - name: Coletar
         env:
-x
+          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '2500' }}
+          SO: ${{ github.event.inputs.so }}
+        run: |
+          set +e
+          if [ -n "$SO" ]; then python3 coletor_rl.py --so "$SO"; else python3 coletor_rl.py; fi
+          code=$?
+          if [ $code -eq 3 ]; then
+            echo "::warning::resultadosloterias.com.co recusou o acesso do GitHub Actions (403). Rode ./rodar_em_casa.sh no PC."
             exit 0
           fi
           exit $code
