@@ -4,7 +4,7 @@ rem Uso:  rodar_em_casa.bat            (so o que falta)
 rem       rodar_em_casa.bat historico  (tambem desce o historico antigo)
 cd /d "%~dp0"
 git pull --rebase --autostash -q
-python coletor_loterias.py
+python coletor_rl.py
 if "%1"=="historico" python historico_loterias.py --chances
 git add data/
 git diff --cached --quiet && (echo Nada novo. & goto :eof)

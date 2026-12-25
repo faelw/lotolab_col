@@ -1,6 +1,7 @@
 name: Atualizar loterias e chances
 
-# Loterias tradicionais (14) e chances diários de resultadodelaloteria.com → um JSON por jogo.
+# Loterias tradicionais (14) e chances diários (25) de resultadosloterias.com.co → um JSON por jogo.
+# (resultadodelaloteria.com passou a recusar coletores em dez/2026.)
 # Chances saem de manhã, à tarde e à noite; loterias por volta das 22:30–23:00 (Colômbia, UTC-5).
 on:
   schedule:
@@ -11,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       max_requests:
-        description: 'Páginas por execução (use 3000 para descer o histórico mais rápido)'
+        description: 'Páginas por execução (o histórico desde 2018 precisa de ~2000 na primeira vez)'
         required: false
-        default: '1200'
+        default: '2500'
       so:
         description: 'Só estes jogos (ex.: BOGOTA,DORADO_NOCHE) — vazio = todos'
         required: false
@@ -45,17 +46,11 @@ jobs:
         run: |
           python3 test_coletor.py
           python3 test_historico.py
+          python3 test_rl.py
 
       - name: Coletar
         env:
-          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '1200' }}
-          SO: ${{ github.event.inputs.so }}
-        run: |
-          set +e
-          if [ -n "$SO" ]; then python3 coletor_loterias.py --so "$SO"; else python3 coletor_loterias.py; fi
-          code=$?
-          if [ $code -eq 3 ]; then
-            echo "::warning::resultadodelaloteria.com bloqueou o GitHub Actions (403). Rode ./rodar_em_casa.sh no PC/celular."
+x
             exit 0
           fi
           exit $code
@@ -63,7 +58,7 @@ jobs:
       - name: Histórico antigo (opcional)
         if: github.event.inputs.historico == 'sim'
         env:
-          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '1200' }}
+          MAX_REQUESTS: ${{ github.event.inputs.max_requests || '2500' }}
         run: python3 historico_loterias.py --chances || true
 
       - name: Guardar páginas que não deu para ler
