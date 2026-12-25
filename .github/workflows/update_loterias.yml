@@ -51,7 +51,14 @@ jobs:
           MAX_REQUESTS: ${{ github.event.inputs.max_requests || '1200' }}
           SO: ${{ github.event.inputs.so }}
         run: |
+          set +e
           if [ -n "$SO" ]; then python3 coletor_loterias.py --so "$SO"; else python3 coletor_loterias.py; fi
+          code=$?
+          if [ $code -eq 3 ]; then
+            echo "::warning::resultadodelaloteria.com bloqueou o GitHub Actions (403). Rode ./rodar_em_casa.sh no PC/celular."
+            exit 0
+          fi
+          exit $code
 
       - name: Histórico antigo (opcional)
         if: github.event.inputs.historico == 'sim'
