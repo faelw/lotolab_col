@@ -120,3 +120,9 @@ O workflow então termina com um aviso (sem falhar). Para coletar, rode em casa 
     rodar_em_casa.bat             # Windows
 
 O script puxa o repositório, coleta o que falta e faz commit + push só se houver algo novo.
+
+## Fonte das loterías e chances (desde 25/12/2026)
+
+`coletor_rl.py` lê resultadosloterias.com.co (histórico por ano desde 2018, com número do sorteo,
+serie, quinta cifra, signo e — na Paisita Noche — o animal). O resultadodelaloteria.com passou a
+recusar coletores; `coletor_loterias.py` ficou só como referência. Testes: `python3 test_rl.py`.

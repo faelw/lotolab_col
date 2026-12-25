@@ -53,7 +53,7 @@ def log(msg):
         print(msg, flush=True)   # flush: aparece na hora no terminal/Termux
 HIST_DESDE = {
     'loteria': date.fromisoformat(os.environ.get('HIST_DESDE_LOTERIAS', '2000-01-01')),
-    'chance': date.fromisoformat(os.environ.get('HIST_DESDE_CHANCES', '2025-01-01')),
+    'chance': date.fromisoformat(os.environ.get('HIST_DESDE_CHANCES', '2018-01-01')),
 }
 
 # id: (slug, nome, dia da semana 1=seg … 7=dom)
