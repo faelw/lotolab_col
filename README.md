@@ -110,3 +110,13 @@ Sem PC: *Actions › Atualizar loterias e chances › Run workflow* com `histori
 ### Dados embutidos no app
 Antes de gerar uma versão, no projeto do app: `python3 tool/atualizar_snapshot.py`. Ele baixa o
 histórico atual para `assets/data/`; o app instalado só baixa o que sair depois.
+
+## Quando o site bloqueia o GitHub
+
+resultadodelaloteria.com e nacionalloteria.com às vezes recusam (HTTP 403) os servidores do GitHub Actions.
+O workflow então termina com um aviso (sem falhar). Para coletar, rode em casa — PC ou celular (Termux):
+
+    ./rodar_em_casa.sh            # Linux / macOS / Termux / Git Bash
+    rodar_em_casa.bat             # Windows
+
+O script puxa o repositório, coleta o que falta e faz commit + push só se houver algo novo.

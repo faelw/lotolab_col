@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 from datetime import date, datetime, timedelta, timezone
 
 import scraper as S  # Fetcher, extract, datas, gravação
@@ -473,6 +474,9 @@ def write_index(estado, today):
 # --------------------------------------------------------------------------
 # Execução
 # --------------------------------------------------------------------------
+BLOQUEADO = 3   # código de saída: o site recusou o acesso (não é erro do coletor)
+
+
 def run(only=None, fetch=None, today=None):
     today = today or S.today_co()
     games = {g: GAMES[g] for g in GAMES if not only or g in only}
@@ -568,6 +572,7 @@ def run(only=None, fetch=None, today=None):
         progress(gid, rec)
         return 'ok'
 
+    blocked = None
     try:
         # 1) Novos: página do jogo + página de cada sorteo que ainda não temos
         log(f'Coletando {len(games)} jogos (até {fetch.budget} páginas, pausa de {S.DELAY:g} s entre páginas).')
@@ -684,8 +689,17 @@ def run(only=None, fetch=None, today=None):
         log(f'Orçamento de {fetch.budget} páginas usado; o histórico continua na próxima execução.')
     except KeyboardInterrupt:
         log('\nInterrompido — salvando o que já foi lido. Rode de novo para continuar.')
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+        blocked = e.code
 
     save()
+    if blocked:
+        log(f'\nresultadodelaloteria.com recusou o acesso (HTTP {blocked}) depois de {fetch.used} páginas. '
+            'O site bloqueia servidores como o do GitHub Actions; rode em casa: ./rodar_em_casa.sh '
+            '(ou rodar_em_casa.bat no Windows).')
+        return BLOQUEADO
 
     log(f'\nResumo — páginas: {fetch.used}, tempo: {(time.time() - t0) / 60:.0f} min.')
     for gid in games:
